@@ -1,0 +1,147 @@
+name: Build lancelot KernelSU-Next + SUSFS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Redmi 9 (lancelot) Kernel
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache cpio curl device-tree-compiler \
+            flex git libelf-dev libssl-dev lzop python2 python3 unzip wget zip \
+            zlib1g-dev
+
+      - name: Download AOSP Clang and GCC toolchains
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/toolchain/clang" "$GITHUB_WORKSPACE/toolchain/gcc64" "$GITHUB_WORKSPACE/toolchain/gcc32"
+          wget -nv -O clang.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master-kernel-build-2022/clang-r450784e.tar.gz"
+          tar -C "$GITHUB_WORKSPACE/toolchain/clang" -zxf clang.tar.gz
+          rm -f clang.tar.gz
+
+          wget -nv -O gcc64.tar.gz "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/+archive/refs/tags/android-12.1.0_r27.tar.gz"
+          tar -C "$GITHUB_WORKSPACE/toolchain/gcc64" -zxf gcc64.tar.gz
+          rm -f gcc64.tar.gz
+
+          wget -nv -O gcc32.tar.gz "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9/+archive/refs/tags/android-12.1.0_r27.tar.gz"
+          tar -C "$GITHUB_WORKSPACE/toolchain/gcc32" -zxf gcc32.tar.gz
+          rm -f gcc32.tar.gz
+
+      - name: Setup kernel source, KernelSU-Next, and SUSFS v2.3.0
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/setup_kernel.sh" "$GITHUB_WORKSPACE/kernel_workspace"
+
+      - name: Configure and compile kernel
+        id: compile
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
+          cd "$GITHUB_WORKSPACE/kernel_workspace/android-kernel"
+
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            CC=clang
+            CLANG_TRIPLE=aarch64-linux-gnu-
+            CROSS_COMPILE=aarch64-linux-android-
+            CROSS_COMPILE_ARM32=arm-linux-androideabi-
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            READELF=llvm-readelf
+            STRIP=llvm-strip
+            CONFIG_NO_ERROR_ON_MISMATCH=y
+          )
+
+          make "${MAKE_ARGS[@]}" lancelot_defconfig
+
+          echo "=== Verifying .config ==="
+          grep -E '^(# )?CONFIG_(KSU|KPROBES|OVERLAY_FS|KALLSYMS)[A-Z_]*[= ]' out/.config
+          for want in CONFIG_KSU=y CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_OVERLAY_FS=y; do
+            grep -q "^$want" out/.config || { echo "ERROR: missing $want"; exit 1; }
+          done
+
+          set +e
+          make -j"$(nproc)" "${MAKE_ARGS[@]}" Image.gz-dtb > "$GITHUB_WORKSPACE/build.log" 2>&1
+          RC=$?
+          set -e
+
+          if [ "$RC" -ne 0 ] || [ ! -f out/arch/arm64/boot/Image.gz-dtb ]; then
+            echo "=== BUILD FAILED (rc=$RC) ==="
+            tail -n 120 "$GITHUB_WORKSPACE/build.log"
+            exit 1
+          fi
+
+          echo "=== Kernel Version & Symbols Check ==="
+          strings out/vmlinux | grep -m1 'Linux version' || true
+          grep -E ' (ksu_handle_execveat|ksu_handle_sys_reboot|ksu_handle_setresuid|ksu_handle_sys_read|susfs_init|susfs_get_enabled_features)$' out/System.map || true
+          echo "KSU_SYMBOLS=$(grep -ci 'ksu_' out/System.map || true) SUSFS_SYMBOLS=$(grep -ci 'susfs_' out/System.map || true)"
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Package AnyKernel3 flashable zip
+        run: |
+          cd "$GITHUB_WORKSPACE/kernel_workspace"
+          git clone --depth=1 -b proton https://github.com/Jbub5/AnyKernel3.git AnyKernel3
+          sed -i 's/^kernel\.string=.*/kernel.string=KernelSU-Next + SUSFS v2.3.0 (lancelot)/' AnyKernel3/anykernel.sh
+          sed -i 's/^do\.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
+          sed -i 's/^device\.name1=.*/device.name1=lancelot/' AnyKernel3/anykernel.sh
+          sed -i 's/^device\.name2=.*/device.name2=galahad/' AnyKernel3/anykernel.sh
+          sed -i 's/^device\.name3=.*/device.name3=shiva/' AnyKernel3/anykernel.sh
+          sed -i 's/^device\.name4=.*/device.name4=/' AnyKernel3/anykernel.sh
+
+          cp android-kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
+          rm -rf AnyKernel3/.git* AnyKernel3/README.md
+
+          BUILD_DATE=$(date -u '+%Y%m%d-%H%M')
+          ZIP_NAME="AnyKernel3-lancelot-KSUN-SUSFS-${BUILD_DATE}.zip"
+          (cd AnyKernel3 && zip -r9 "../$ZIP_NAME" .)
+          mkdir -p "$GITHUB_WORKSPACE/release_assets"
+          cp "$GITHUB_WORKSPACE/kernel_workspace/$ZIP_NAME" "$GITHUB_WORKSPACE/release_assets/"
+          cp android-kernel/out/arch/arm64/boot/Image.gz-dtb "$GITHUB_WORKSPACE/release_assets/"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload build logs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            kernel_workspace/android-kernel/out/.config
+          if-no-files-found: ignore
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lancelot-ksun-susfs
+          path: release_assets/*
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: lancelot KernelSU-Next + SUSFS (Run #${{ github.run_number }})
+          body: |
+            Automated build for Xiaomi Redmi 9 (`lancelot`, crDroid 15 / Android 15, Linux 4.14):
+            - Kernel base: `crdroidandroid/android_kernel_xiaomi_mt6768` (`15.0`)
+            - Root: `hestudio-community/KernelSU-Next` (`legacy` with `CONFIG_KSU_MANUAL_HOOK=y`)
+            - Hiding: `SUSFS v2.3.0` (`CONFIG_KSU_SUSFS=y`, `SUS_MAP`, `SUS_MOUNT`, `SUS_PATH`, `SUS_KSTAT`, `TRY_UMOUNT`, `OPEN_REDIRECT`)
+          files: release_assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

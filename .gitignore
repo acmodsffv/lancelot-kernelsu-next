@@ -1,0 +1,9 @@
+stock/
+out/
+kernel_workspace/
+test_patch/
+test_crdroid/
+test_crdroid_work/
+ksun-hestudio/
+*.img
+*.zip
