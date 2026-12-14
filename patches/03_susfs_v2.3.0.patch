@@ -12,6 +12,7 @@ diff --git a/fs/Makefile b/fs/Makefile
  else
 
 
+
 diff --git a/fs/namei.c b/fs/namei.c
 --- a/fs/namei.c
 +++ b/fs/namei.c
@@ -341,6 +342,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  
  		if (!d_is_symlink(dentry))
  			return -EINVAL;
+
 
 
 diff --git a/fs/namespace.c b/fs/namespace.c
@@ -792,6 +794,7 @@ diff --git a/fs/namespace.c b/fs/namespace.c
 +#endif // #ifdef CONFIG_KSU_SUSFS
 
 
+
 diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
 --- a/fs/notify/fdinfo.c
 +++ b/fs/notify/fdinfo.c
@@ -924,6 +927,7 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
  			   inotify_mark_user_mask(mark));
 
 
+
 diff --git a/fs/open.c b/fs/open.c
 --- a/fs/open.c
 +++ b/fs/open.c
@@ -1013,6 +1017,7 @@ diff --git a/fs/open.c b/fs/open.c
  			fd = PTR_ERR(f);
 
 
+
 diff --git a/fs/proc/base.c b/fs/proc/base.c
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
@@ -1024,17 +1029,9 @@ diff --git a/fs/proc/base.c b/fs/proc/base.c
 +#include <linux/susfs_def.h>
 +#endif
  
- #include "../../lib/kstrtox.h"
- 
-@@ -872,7 +875,6 @@ static ssize_t mem_rw(struct file *file, char __user *buf,
- 
- 	while (count > 0) {
- 		size_t this_len = min_t(size_t, count, PAGE_SIZE);
--
- 		if (write && copy_from_user(page, buf, this_len)) {
- 			copied = -EFAULT;
- 			break;
-@@ -1670,6 +1672,10 @@ static const char *proc_pid_get_link(struct dentry *dentry,
+ #ifdef CONFIG_TASK_DELAY_ACCT
+ #include <linux/delayacct.h>
+@@ -1715,6 +1718,10 @@
  	return ERR_PTR(error);
  }
  
@@ -1045,10 +1042,11 @@ diff --git a/fs/proc/base.c b/fs/proc/base.c
  static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
  {
  	char *tmp = (char *)__get_free_page(GFP_KERNEL);
-@@ -1679,6 +1685,17 @@ static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
+@@ -1723,6 +1730,17 @@
+ 
  	if (!tmp)
  		return -ENOMEM;
- 
++
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +	if (SUSFS_IS_INODE_OPEN_REDIRECT(path->dentry->d_inode)) {
 +		if (!susfs_open_redirect_spoof_do_proc_readlink(path->dentry->d_inode, tmp, buflen)) {
@@ -1059,23 +1057,10 @@ diff --git a/fs/proc/base.c b/fs/proc/base.c
 +		}
 +	}
 +#endif
-+
+ 
  	pathname = d_path(path, tmp, PAGE_SIZE);
  	len = PTR_ERR(pathname);
- 	if (IS_ERR(pathname))
-@@ -2081,9 +2098,9 @@ static int map_files_get_link(struct dentry *dentry, struct path *path)
- }
- 
- struct map_files_info {
-+	unsigned long	start;
-+	unsigned long	end;
- 	fmode_t		mode;
--	unsigned int	len;
--	unsigned char	name[4*sizeof(long)+2]; /* max: %lx-%lx\0 */
- };
- 
- /*
-@@ -2250,23 +2267,30 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+@@ -2287,6 +2305,10 @@
  				vma = vma->vm_next) {
  			if (!vma->vm_file)
  				continue;
@@ -1086,31 +1071,6 @@ diff --git a/fs/proc/base.c b/fs/proc/base.c
  			if (++pos <= ctx->pos)
  				continue;
  
-+			info.start = vma->vm_start;
-+			info.end = vma->vm_end;
- 			info.mode = vma->vm_file->f_mode;
--			info.len = snprintf(info.name,
--					sizeof(info.name), "%lx-%lx",
--					vma->vm_start, vma->vm_end);
- 			if (flex_array_put(fa, i++, &info, GFP_KERNEL))
- 				BUG();
- 		}
- 	}
- 	up_read(&mm->mmap_sem);
- 
- 	for (i = 0; i < nr_files; i++) {
-+		char buf[4 * sizeof(long) + 2];	/* max: %lx-%lx\0 */
-+		unsigned int len;
-+
- 		p = flex_array_get(fa, i);
-+		len = snprintf(buf, sizeof(buf), "%lx-%lx", p->start, p->end);
- 		if (!proc_fill_cache(file, ctx,
--				      p->name, p->len,
-+				      buf, len,
- 				      proc_map_files_instantiate,
- 				      task,
- 				      (void *)(unsigned long)p->mode))
-
 
 diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
 --- a/fs/proc/cmdline.c
@@ -1134,6 +1094,7 @@ diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
  	seq_printf(m, "%s\n", saved_command_line);
  	return 0;
  }
+
 
 
 diff --git a/fs/proc/fd.c b/fs/proc/fd.c
@@ -1248,6 +1209,7 @@ diff --git a/fs/proc/fd.c b/fs/proc/fd.c
  
  	show_fd_locks(m, file, files);
  	if (seq_has_overflowed(m))
+
 
 
 diff --git a/fs/proc_namespace.c b/fs/proc_namespace.c
@@ -1477,6 +1439,7 @@ diff --git a/fs/proc_namespace.c b/fs/proc_namespace.c
  	return mounts_open_common(inode, file, show_vfsstat);
  }
  
+
 
 
 diff --git a/fs/readdir.c b/fs/readdir.c
@@ -1743,6 +1706,7 @@ diff --git a/fs/readdir.c b/fs/readdir.c
  	if (error >= 0)
 
 
+
 diff --git a/fs/stat.c b/fs/stat.c
 --- a/fs/stat.c
 +++ b/fs/stat.c
@@ -1890,6 +1854,7 @@ diff --git a/fs/stat.c b/fs/stat.c
  		return error;
 
 
+
 diff --git a/fs/statfs.c b/fs/statfs.c
 --- a/fs/statfs.c
 +++ b/fs/statfs.c
@@ -1984,6 +1949,7 @@ diff --git a/fs/statfs.c b/fs/statfs.c
  	return error;
 
 
+
 diff --git a/include/linux/mount.h b/include/linux/mount.h
 --- a/include/linux/mount.h
 +++ b/include/linux/mount.h
@@ -1997,6 +1963,7 @@ diff --git a/include/linux/mount.h b/include/linux/mount.h
  } __randomize_layout;
  
  struct file; /* forward dec */
+
 
 
 diff --git a/include/linux/sched.h b/include/linux/sched.h
@@ -2013,6 +1980,7 @@ diff --git a/include/linux/sched.h b/include/linux/sched.h
  	randomized_struct_fields_end
  
  	/* CPU-specific state of this task: */
+
 
 
 diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
@@ -2071,6 +2039,7 @@ diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
  
 
 
+
 diff --git a/security/selinux/avc.c b/security/selinux/avc.c
 --- a/security/selinux/avc.c
 +++ b/security/selinux/avc.c
@@ -2087,7 +2056,7 @@ diff --git a/security/selinux/avc.c b/security/selinux/avc.c
  struct avc_entry {
  	u32			ssid;
  	u32			tsid;
-@@ -187,13 +193,26 @@ static void avc_dump_query(struct audit_buffer *ab, struct selinux_state *state,
+@@ -187,6 +193,15 @@
  	}
  
  	rc = security_sid_to_context(state, tsid, &scontext, &scontext_len);
@@ -2100,11 +2069,10 @@ diff --git a/security/selinux/avc.c b/security/selinux/avc.c
 +		goto bypass_orig_flow;
 +	}
 +#endif
-+
  	if (rc)
  		audit_log_format(ab, " tsid=%d", tsid);
  	else {
- 		audit_log_format(ab, " tcontext=%s", scontext);
+@@ -194,6 +209,9 @@
  		kfree(scontext);
  	}
  
@@ -2114,35 +2082,9 @@ diff --git a/security/selinux/avc.c b/security/selinux/avc.c
  	BUG_ON(!tclass || tclass >= ARRAY_SIZE(secclass_map));
  	audit_log_format(ab, " tclass=%s", secclass_map[tclass-1].name);
  }
-@@ -739,8 +758,7 @@ static struct avc_node *avc_insert(struct selinux_avc *avc,
- static void avc_audit_pre_callback(struct audit_buffer *ab, void *a)
- {
- 	struct common_audit_data *ad = a;
--	audit_log_format(ab, "avc:  %s ",
--			 ad->selinux_audit_data->denied ? "denied" : "granted");
-+	audit_log_format(ab, "avc:  denied ");
- 	avc_dump_av(ab, ad->selinux_audit_data->tclass,
- 			ad->selinux_audit_data->audited);
- 	audit_log_format(ab, " for ");
-@@ -760,9 +778,8 @@ static void avc_audit_post_callback(struct audit_buffer *ab, void *a)
- 		       ad->selinux_audit_data->ssid,
- 		       ad->selinux_audit_data->tsid,
- 		       ad->selinux_audit_data->tclass);
--	if (ad->selinux_audit_data->denied) {
--		audit_log_format(ab, " permissive=%u",
--				 ad->selinux_audit_data->result ? 0 : 1);
-+	audit_log_format(ab, " permissive=%u",
-+			 ad->selinux_audit_data->result ? 0 : 1);
- #ifdef CONFIG_MTK_SELINUX_AEE_WARNING
- 		{
- 			struct nlmsghdr *nlh;
-@@ -780,10 +797,13 @@ static void avc_audit_post_callback(struct audit_buffer *ab, void *a)
- 			}
- 		}
- #endif
--	}
+@@ -777,6 +795,10 @@
+ 	}
  }
- 
  
 +#ifdef CONFIG_KSU
 +extern int ksu_handle_slow_avc_audit(u32 *tsid);
@@ -2151,27 +2093,17 @@ diff --git a/security/selinux/avc.c b/security/selinux/avc.c
  /* This is the slow part of avc audit with big stack footprint */
  noinline int slow_avc_audit(struct selinux_state *state,
  			    u32 ssid, u32 tsid, u16 tclass,
-@@ -794,6 +814,12 @@ noinline int slow_avc_audit(struct selinux_state *state,
+@@ -786,6 +808,10 @@
+ {
  	struct common_audit_data stack_data;
  	struct selinux_audit_data sad;
- 
-+	if (!denied)
-+		return 0;
 +
 +#ifdef CONFIG_KSU
 +	ksu_handle_slow_avc_audit(&tsid);
 +#endif
+ 
  	if (!a) {
  		a = &stack_data;
- 		a->type = LSM_AUDIT_DATA_NONE;
-@@ -815,7 +841,6 @@ noinline int slow_avc_audit(struct selinux_state *state,
- 	sad.ssid = ssid;
- 	sad.tsid = tsid;
- 	sad.audited = audited;
--	sad.denied = denied;
- 	sad.result = result;
- 	sad.state = state;
- 
 
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
 --- a/fs/proc/task_mmu.c
@@ -2291,6 +2223,7 @@ diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
  		up_read(&mm->mmap_sem);
  		start_vaddr = end;
  
+
 
 diff --git a/kernel/sys.c b/kernel/sys.c
 --- a/kernel/sys.c
