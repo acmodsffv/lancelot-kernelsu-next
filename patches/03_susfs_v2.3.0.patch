@@ -2043,46 +2043,18 @@ diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
 diff --git a/security/selinux/avc.c b/security/selinux/avc.c
 --- a/security/selinux/avc.c
 +++ b/security/selinux/avc.c
-@@ -44,6 +44,12 @@
+@@ -44,6 +44,10 @@
  #define avc_cache_stats_incr(field)	do {} while (0)
  #endif
  
 +#ifdef CONFIG_KSU_SUSFS
-+extern u32 susfs_ksu_sid;
-+extern u32 susfs_priv_app_sid;
 +bool susfs_is_avc_log_spoofing_enabled = false;
 +#endif
 +
  struct avc_entry {
  	u32			ssid;
  	u32			tsid;
-@@ -187,6 +193,15 @@
- 	}
- 
- 	rc = security_sid_to_context(state, tsid, &scontext, &scontext_len);
-+#ifdef CONFIG_KSU_SUSFS
-+	if (unlikely(tsid == susfs_ksu_sid && susfs_is_avc_log_spoofing_enabled)) {
-+		if (rc)
-+			audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
-+		else
-+			audit_log_format(ab, " tcontext=%s", "u:r:priv_app:s0:c512,c768");
-+		goto bypass_orig_flow;
-+	}
-+#endif
- 	if (rc)
- 		audit_log_format(ab, " tsid=%d", tsid);
- 	else {
-@@ -194,6 +209,9 @@
- 		kfree(scontext);
- 	}
- 
-+#ifdef CONFIG_KSU_SUSFS
-+bypass_orig_flow:
-+#endif
- 	BUG_ON(!tclass || tclass >= ARRAY_SIZE(secclass_map));
- 	audit_log_format(ab, " tclass=%s", secclass_map[tclass-1].name);
- }
-@@ -777,6 +795,10 @@
+@@ -777,6 +781,10 @@
  	}
  }
  
@@ -2093,7 +2065,7 @@ diff --git a/security/selinux/avc.c b/security/selinux/avc.c
  /* This is the slow part of avc audit with big stack footprint */
  noinline int slow_avc_audit(struct selinux_state *state,
  			    u32 ssid, u32 tsid, u16 tclass,
-@@ -786,6 +808,10 @@
+@@ -786,6 +794,10 @@
  {
  	struct common_audit_data stack_data;
  	struct selinux_audit_data sad;
